@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:landing": "vite build --config vite.landing.config.ts",
     "tauri": "tauri"
   },
   "dependencies": {
