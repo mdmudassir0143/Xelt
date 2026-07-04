@@ -4,6 +4,9 @@ import type { SessionStatus } from "./utils/x402Vpn";
 
 const SERVER_IP = import.meta.env.VITE_SERVER_IP || "127.0.0.1";
 const SESSION_MINUTES = Number(import.meta.env.VITE_SESSION_MINUTES || "5");
+// 'cloud' = CSPR.cloud facilitator + app-managed Casper key (pay in-app);
+// 'local' = original browser Casper Wallet + native CSPR.
+const PAYMENT_MODE = (import.meta.env.VITE_PAYMENT_MODE || "cloud").toLowerCase();
 
 type VpnStatus = "disconnected" | "connecting" | "connected" | "disconnecting" | "error";
 
@@ -83,6 +86,12 @@ export default function App() {
   const [publicIpBefore, setPublicIpBefore] = useState<string | null>(null);
   const [publicIpAfter, setPublicIpAfter] = useState<string | null>(null);
   const [publicIpLoading, setPublicIpLoading] = useState(false);
+  // Cloud mode: the app-managed Casper account you fund with the X402 token.
+  const [casperAccount, setCasperAccount] = useState<string | null>(null);
+  // Cloud mode: live X402 balance of that pay-from account (display + preflight).
+  const [x402Bal, setX402Bal] = useState<{ balance: string; num: number; symbol: string } | null>(
+    null
+  );
   // Ticks every second so the countdown is live (server only polls every few seconds).
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -113,6 +122,21 @@ export default function App() {
     };
   }, []);
 
+  // Cloud mode: load the app's Casper payment account (shown so you can fund it).
+  useEffect(() => {
+    if (tauriReady !== true || PAYMENT_MODE !== "cloud") return;
+    let cancelled = false;
+    import("./utils/casperKey")
+      .then(({ getCasperAccount }) => getCasperAccount())
+      .then((acct) => {
+        if (!cancelled) setCasperAccount(acct.accountAddress);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [tauriReady]);
+
   const refreshPublicIp = useCallback(async (target: "before" | "after") => {
     setPublicIpLoading(true);
     try {
@@ -139,6 +163,26 @@ export default function App() {
       setSessionInfo(null);
     }
   }, [tauriReady]);
+
+  // Cloud mode: refresh the pay-from account's X402 balance (leaves last-known on error).
+  const refreshX402Balance = useCallback(async () => {
+    if (PAYMENT_MODE !== "cloud" || !casperAccount) return;
+    try {
+      const { fetchX402Balance } = await import("./utils/x402Vpn");
+      const b = await fetchX402Balance(casperAccount, SERVER_IP);
+      if (b) setX402Bal({ balance: b.balance, num: Number(b.balance), symbol: b.symbol });
+    } catch {
+      /* keep the last-known balance */
+    }
+  }, [casperAccount]);
+
+  // Load the X402 balance once the pay-from account is known, then poll lightly.
+  useEffect(() => {
+    if (PAYMENT_MODE !== "cloud" || !casperAccount) return;
+    void refreshX402Balance();
+    const id = setInterval(refreshX402Balance, 30000);
+    return () => clearInterval(id);
+  }, [casperAccount, refreshX402Balance]);
 
   const startTunnel = useCallback(
     async (reg: PaymentCompleteEvent) => {
@@ -461,6 +505,55 @@ export default function App() {
     setSuccessMessage(null);
     setConnectPhase("paying");
     pendingActionRef.current = "connect";
+
+    if (PAYMENT_MODE === "cloud") {
+      // Pay in-app with the app-managed Casper key (no browser round-trip).
+      tunnelStartedRef.current = true; // block the polling auto-start; we drive it here
+      try {
+        const wgPubkey = await tauriInvokeSafe<string>("get_pubkey");
+        const { getCasperSigner } = await import("./utils/casperKey");
+        const { vpnConnectWithPaymentCloud, fetchX402Balance, fetchPricing } = await import(
+          "./utils/x402Vpn"
+        );
+        const signer = await getCasperSigner();
+
+        // Pre-flight: don't ask the facilitator to settle a transfer the pay-from
+        // account can't cover — a doomed CEP-18 transfer still burns gas and comes
+        // back as the cryptic `User error: 60001` (InsufficientBalance). Fail open
+        // if the balance can't be read.
+        const bal = await fetchX402Balance(signer.accountAddress(), SERVER_IP);
+        if (bal) {
+          const held = Number(bal.balance);
+          setX402Bal({ balance: bal.balance, num: held, symbol: bal.symbol });
+          const required = Number((await fetchPricing(connectMinutes, SERVER_IP))?.totalAmount);
+          if (Number.isFinite(required) && held + 1e-9 < required) {
+            throw new Error(
+              `Not enough ${bal.symbol}: this ${connectMinutes}-min session costs ${required} ${bal.symbol}, ` +
+                `but the app's payment account (${shortAddr(signer.accountAddress())}) holds ${bal.balance} ${bal.symbol}. ` +
+                `Fund it with ${bal.symbol} and try again.`
+            );
+          }
+        }
+
+        const paid = await vpnConnectWithPaymentCloud(signer, wgPubkey, connectMinutes, SERVER_IP);
+        void refreshX402Balance();
+        await startTunnel({
+          server_public_key: paid.server_public_key,
+          endpoint: paid.endpoint,
+          assigned_ip: paid.assigned_ip.includes("/") ? paid.assigned_ip : `${paid.assigned_ip}/32`,
+          expires_at: paid.expiresAt ?? null,
+          wallet_address: signer.accountAddress(),
+        });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setStatus("disconnected");
+        setConnectPhase(null);
+        tunnelStartedRef.current = false;
+      }
+      return;
+    }
+
+    // Local mode: sign in the system browser with Casper Wallet.
     tunnelStartedRef.current = false;
     try {
       const wgPubkey = await tauriInvokeSafe<string>("get_pubkey");
@@ -509,10 +602,50 @@ export default function App() {
     setConnectPhase("renew");
     setError(null);
     setSuccessMessage(null);
+    pendingActionRef.current = "renew";
+    pendingRenewMinutesRef.current = renewMinutes;
+
+    if (PAYMENT_MODE === "cloud") {
+      try {
+        const wgPubkey = await tauriInvokeSafe<string>("get_pubkey");
+        const { getCasperSigner } = await import("./utils/casperKey");
+        const { vpnRenewWithPaymentCloud, fetchX402Balance, fetchPricing } = await import(
+          "./utils/x402Vpn"
+        );
+        const signer = await getCasperSigner();
+
+        // Pre-flight the pay-from balance (see the connect handler) before settling.
+        const bal = await fetchX402Balance(signer.accountAddress(), SERVER_IP);
+        if (bal) {
+          const held = Number(bal.balance);
+          setX402Bal({ balance: bal.balance, num: held, symbol: bal.symbol });
+          const required = Number((await fetchPricing(renewMinutes, SERVER_IP))?.totalAmount);
+          if (Number.isFinite(required) && held + 1e-9 < required) {
+            setRenewModalOpen(false); // so the error bar is visible under the modal
+            throw new Error(
+              `Not enough ${bal.symbol}: renewing ${renewMinutes} min costs ${required} ${bal.symbol}, ` +
+                `but the app's payment account holds ${bal.balance} ${bal.symbol}. Fund it with ${bal.symbol} and try again.`
+            );
+          }
+        }
+
+        await vpnRenewWithPaymentCloud(signer, wgPubkey, renewMinutes, SERVER_IP);
+        void refreshX402Balance();
+        setSessionAction(null);
+        setConnectPhase(null);
+        setRenewModalOpen(false);
+        setSuccessMessage(`Session renewed - ${renewMinutes} min added.`);
+        refreshSessionStatus();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setSessionAction(null);
+        setConnectPhase(null);
+      }
+      return;
+    }
+
     try {
       const wgPubkey = await tauriInvokeSafe<string>("get_pubkey");
-      pendingActionRef.current = "renew";
-      pendingRenewMinutesRef.current = renewMinutes;
       const apiBase = await apiBaseFor();
       await tauriInvokeSafe("open_payment_browser", {
         wgPub: wgPubkey,
@@ -591,11 +724,31 @@ export default function App() {
       {walletAddress && (
         <div className="wallet-bar">
           <div className="wallet-left">
-            <span className="wallet-label">CSPR</span>
+            <span className="wallet-label">{PAYMENT_MODE === "cloud" ? "X402" : "CSPR"}</span>
             <span className="wallet-addr">{shortAddr(walletAddress)}</span>
           </div>
           <div className="wallet-right">
-            <span className="wallet-bal">{balance}</span>
+            <span className="wallet-bal">
+              {PAYMENT_MODE === "cloud"
+                ? x402Bal
+                  ? `${x402Bal.balance} ${x402Bal.symbol}`
+                  : "…"
+                : balance}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {PAYMENT_MODE === "cloud" && casperAccount && !isConnected && !walletAddress && (
+        <div className="wallet-bar" title="Fund this account with X402 tokens to pay for sessions">
+          <div className="wallet-left">
+            <span className="wallet-label">X402</span>
+            <span className="wallet-addr">{shortAddr(casperAccount)}</span>
+          </div>
+          <div className="wallet-right">
+            <span className="wallet-bal">
+              {x402Bal ? `${x402Bal.balance} ${x402Bal.symbol}` : "…"}
+            </span>
           </div>
         </div>
       )}

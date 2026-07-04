@@ -2,6 +2,9 @@ import { x402Client, wrapFetchWithPayment, decodePaymentResponseHeader } from '@
 import { CASPER_TESTNET_CAIP2 } from 'x402-casper';
 import type { ClientCasperSigner } from 'x402-casper';
 import { ExactCasperScheme } from 'x402-casper/exact/client';
+// Cloud mode: official CEP-18 exact scheme signed by the app-managed Casper key.
+import { ExactCasperScheme as CloudCasperScheme } from '@make-software/casper-x402/exact/client';
+import type { CasperSigner } from './casperKey';
 import { isTauri, tauriInvokeSafe } from './tauriBridge';
 
 const X402_API = normalizeLoopbackUrl(
@@ -135,11 +138,73 @@ export interface SessionStatus {
   payerPublicKey?: string;
 }
 
-/** Build x402-aware fetch using a connected Casper wallet signer. */
+/** Build x402-aware fetch using a connected Casper wallet signer (local mode). */
 export async function createX402Fetch(signer: ClientCasperSigner) {
   const client = new x402Client();
   client.register(CASPER_TESTNET_CAIP2, new ExactCasperScheme(signer));
   return wrapFetchWithPayment(fetch, client);
+}
+
+/** Build x402-aware fetch using the app-managed Casper key (cloud mode). */
+export async function createCloudX402Fetch(signer: CasperSigner) {
+  const client = new x402Client();
+  // The official exact scheme handles any casper:* network selected by the server.
+  client.register('casper:*', new CloudCasperScheme(signer as never));
+  return wrapFetchWithPayment(fetch, client);
+}
+
+/** Shared: POST a paid request and normalize the response + settle tx hash. */
+async function paidRequest<T>(
+  fetchFn: typeof fetch,
+  url: string,
+  body: Record<string, unknown>,
+  action: string
+): Promise<T> {
+  const response = await fetchFn(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(await formatPaymentError(response, action));
+  }
+  const txHash = extractSettleTx(response);
+  const data = (await response.json()) as T;
+  return { ...data, transactionHash: txHash };
+}
+
+/** Cloud mode: pay in-app with the app-managed key and connect. */
+export async function vpnConnectWithPaymentCloud(
+  signer: CasperSigner,
+  wireguardPublicKey: string,
+  durationMinutes: number,
+  serverIp?: string
+): Promise<VpnConnectResponse> {
+  const base = await ensureX402ApiBase(serverIp);
+  const fetchFn = await createCloudX402Fetch(signer);
+  return paidRequest<VpnConnectResponse>(
+    fetchFn,
+    `${base}/connect`,
+    { wireguardPublicKey, durationMinutes, payerPublicKey: signer.accountAddress() },
+    'Connect'
+  );
+}
+
+/** Cloud mode: pay in-app with the app-managed key and renew. */
+export async function vpnRenewWithPaymentCloud(
+  signer: CasperSigner,
+  wireguardPublicKey: string,
+  durationMinutes: number,
+  serverIp?: string
+): Promise<VpnRenewResponse> {
+  const base = await ensureX402ApiBase(serverIp);
+  const fetchFn = await createCloudX402Fetch(signer);
+  return paidRequest<VpnRenewResponse>(
+    fetchFn,
+    `${base}/renew`,
+    { wireguardPublicKey, durationMinutes, payerPublicKey: signer.accountAddress() },
+    'Renew'
+  );
 }
 
 /** Pay via x402 and connect VPN session on the server (registers WireGuard peer). */
@@ -308,6 +373,14 @@ async function formatPaymentError(response: Response, action: string): Promise<s
   }
 
   if (paymentDetail) {
+    // CEP-18 `User error: 60001` = InsufficientBalance: the settle went on-chain
+    // but the pay-from account didn't hold enough X402 to cover the transfer.
+    if (/\b60001\b|insufficient[\s_]*balance/i.test(paymentDetail)) {
+      return (
+        `${action} failed: the app's X402 payment account doesn't hold enough X402 for this ` +
+        `session. Fund that account with more X402 tokens and try again.`
+      );
+    }
     return `${action} failed (${response.status}): ${paymentDetail}`;
   }
 
@@ -328,7 +401,7 @@ async function formatPaymentError(response: Response, action: string): Promise<s
   }
 
   if (response.status === 402) {
-    return `${action} failed: payment was not accepted. Make sure the Casper Wallet account you signed with holds enough TestNet CSPR (≥ the amount shown + ~0.1 CSPR gas) and that you approved the transfer.`;
+    return `${action} failed: payment was not accepted. Make sure the app's Casper payment account holds enough X402 tokens to cover the session amount, then try again.`;
   }
 
   return `${action} failed (${response.status}): ${text || 'unknown error'}`;
@@ -339,4 +412,33 @@ export async function fetchPricing(durationMinutes: number, serverIp?: string) {
   const res = await fetch(`${base}/pricing?durationMinutes=${durationMinutes}`);
   if (!res.ok) throw new Error(`Pricing request failed: ${res.status}`);
   return res.json();
+}
+
+export interface X402Balance {
+  account: string; // 64-hex account hash
+  raw: string; // base units
+  decimals: number;
+  symbol: string;
+  balance: string; // human-readable
+}
+
+/**
+ * X402 balance of the app's pay-from account (cloud mode). Returns null if the
+ * balance can't be read — callers should treat that as "unknown" and NOT block
+ * payment on it (fail open).
+ */
+export async function fetchX402Balance(
+  account: string,
+  serverIp?: string
+): Promise<X402Balance | null> {
+  const base = await ensureX402ApiBase(serverIp);
+  try {
+    const res = await fetchWithTimeout(`${base}/balance/${encodeURIComponent(account)}`, 6000);
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<X402Balance> & { balance?: string | null };
+    if (data == null || data.balance == null) return null; // local mode / error shape
+    return data as X402Balance;
+  } catch {
+    return null;
+  }
 }

@@ -107,6 +107,18 @@ fn get_pubkey() -> Result<String, String> {
     vpn::get_pubkey_b64()
 }
 
+/// Read the persisted Casper payment key (PEM), or None if not created yet.
+#[tauri::command]
+fn casper_key_read() -> Result<Option<String>, String> {
+    vpn::read_casper_key_pem()
+}
+
+/// Persist the Casper payment key (PEM) generated in the webview.
+#[tauri::command]
+fn casper_key_write(pem: String) -> Result<(), String> {
+    vpn::write_casper_key_pem(&pem)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_localhost::Builder::new(1421).build())
@@ -149,6 +161,8 @@ pub fn run() {
             disconnect,
             get_status,
             get_pubkey,
+            casper_key_read,
+            casper_key_write,
             check_sudo,
             api_health::get_x402_api_base,
             api_health::fetch_server_health,

@@ -1,20 +1,30 @@
 /**
- * Xelt — x402 Resource Server (Algorand)
+ * Xelt — x402 Resource Server (Casper)
  *
  * Two payment-protected endpoints:
  *   POST /connect — pay to start a VPN session
  *   POST /renew   — pay to extend session (last 30s before expiry)
  *
- * Pattern matches x402-demo-server in this repo.
+ * Payments settle via the hosted CSPR.cloud x402 facilitator using the official
+ * @make-software/casper-x402 exact scheme (CEP-18 transfer_with_authorization).
  */
 
 import { config } from 'dotenv';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { paymentMiddlewareFromHTTPServer } from '@x402/hono';
-import { x402ResourceServer, x402HTTPResourceServer } from '@x402/core/server';
-import { ExactCasperScheme } from 'x402-casper/exact/server';
-import { CASPER_TESTNET_CAIP2, LocalFacilitatorClient } from 'x402-casper';
+import {
+  x402ResourceServer,
+  x402HTTPResourceServer,
+  HTTPFacilitatorClient,
+  type FacilitatorConfig,
+  type FacilitatorClient,
+} from '@x402/core/server';
+import { ExactCasperScheme } from '@make-software/casper-x402/exact/server';
+// Local mode (original browser Casper Wallet + native CSPR) — kept as an option
+// via PAYMENT_MODE=local.
+import { ExactCasperScheme as NativeCasperScheme } from 'x402-casper/exact/server';
+import { CASPER_TESTNET_CAIP2, CSPR_ASSET, LocalFacilitatorClient } from 'x402-casper';
 
 import createPaymentConfig from './endpoints.config.js';
 import { createVpnProtectedRequestHook } from './hooks/vpnHooks.js';
@@ -30,20 +40,41 @@ import { loadPricingConfig } from './services/pricing.js';
 import { probeBoringtunHealth } from './services/boringtun.js';
 import { startSessionExpiryWorker } from './services/sessionExpiry.js';
 import { payPageRedirect } from './services/payPage.js';
+import { getCep18Balance } from './services/tokenBalance.js';
 
 config();
 
-const casperPayTo = process.env.CSPR_PAYTO;
+// Payment mode: 'cloud' (default) = CSPR.cloud facilitator + CEP-18 token +
+// app-managed-key signing; 'local' = original browser Casper Wallet + native CSPR
+// + in-process facilitator.
+const paymentMode = (process.env.PAYMENT_MODE || 'cloud').toLowerCase();
+const isLocal = paymentMode === 'local';
+
+// cloud-mode config
+const caip2 = (process.env.CAIP2_CHAIN_ID || 'casper:casper-test') as `${string}:${string}`;
+const payeeAddress = process.env.PAYEE_ADDRESS; // 00 + 64-hex account hash
+const facilitatorUrl = process.env.FACILITATOR_URL || 'https://x402-facilitator.cspr.cloud';
+const facilitatorApiKey = process.env.FACILITATOR_API_KEY || '';
+const assetPackage = (process.env.ASSET_PACKAGE || '').replace(/^hash-/, '');
+const assetName = process.env.ASSET_NAME || 'Casper X402 Token';
+const assetSymbol = process.env.ASSET_SYMBOL || 'X402';
+const assetVersion = process.env.ASSET_VERSION || '1';
+const assetDecimals = parseInt(process.env.ASSET_DECIMALS || '9', 10);
+
+// local-mode config
+const csprPayTo = process.env.CSPR_PAYTO; // Casper account public key (hex)
 const casperNodeUrl = process.env.CASPER_NODE_URL || 'https://node.testnet.casper.network/rpc';
 const casperNetworkName = process.env.CASPER_NETWORK_NAME || 'casper-test';
+
 const port = parseInt(process.env.PORT || '4021', 10);
 const boringtunApi = process.env.BORINGTUN_API_URL || 'http://127.0.0.1:8080';
 
-if (!casperPayTo) {
+if (isLocal ? !csprPayTo : !payeeAddress || !assetPackage) {
   console.error(
-    '❌ Missing required environment variables:\n' +
-      '   CSPR_PAYTO — Casper account public key (hex) receiving CSPR\n' +
-      '   (optional) CASPER_NODE_URL, CASPER_NETWORK_NAME'
+    isLocal
+      ? '❌ PAYMENT_MODE=local requires CSPR_PAYTO (Casper account public key hex).'
+      : '❌ Missing PAYEE_ADDRESS (00+64-hex account hash) and/or ASSET_PACKAGE\n' +
+          '   (64-hex CEP-18 x402 package hash). See .env.x402cloud.example.'
   );
   process.exit(1);
 }
@@ -53,26 +84,69 @@ const sessionStore = new SessionStore();
 const serverEnv = { sessionStore };
 startSessionExpiryWorker(sessionStore);
 
+// Pick facilitator + scheme + payee for the active mode.
+const activeCaip2 = (isLocal ? CASPER_TESTNET_CAIP2 : caip2) as `${string}:${string}`;
+const activePayTo = (isLocal ? csprPayTo : payeeAddress) as string;
+
+let facilitatorClient: FacilitatorClient;
+if (isLocal) {
+  facilitatorClient = new LocalFacilitatorClient({
+    nodeUrl: casperNodeUrl,
+    networkName: casperNetworkName,
+    verifyBalance: process.env.VERIFY_BALANCE === '1',
+  });
+} else {
+  const facilitatorConfig: FacilitatorConfig = { url: facilitatorUrl };
+  if (facilitatorApiKey) {
+    const auth = { Authorization: facilitatorApiKey };
+    facilitatorConfig.createAuthHeaders = async () => ({
+      verify: auth,
+      settle: auth,
+      supported: auth,
+      bazaar: auth,
+    });
+  }
+  facilitatorClient = new HTTPFacilitatorClient(facilitatorConfig);
+}
+
 console.log('\n' + '═'.repeat(60));
-console.log('Xelt — x402 Resource Server');
+console.log(`Xelt — x402 Resource Server (Casper · ${isLocal ? 'local' : 'CSPR.cloud'} mode)`);
 console.log('═'.repeat(60));
-console.log(`  Receiver:     ${casperPayTo}`);
-console.log(`  Casper node:  ${casperNodeUrl}`);
-console.log(`  Network:      ${casperNetworkName}`);
+console.log(`  Network:      ${activeCaip2}`);
+console.log(`  Payee:        ${activePayTo}`);
+if (isLocal) {
+  console.log(`  Facilitator:  in-process (node ${casperNodeUrl})`);
+  console.log(`  Asset:        native CSPR`);
+} else {
+  console.log(`  Facilitator:  ${facilitatorUrl}${facilitatorApiKey ? ' (auth)' : ''}`);
+  console.log(`  Asset:        ${assetName} (${assetSymbol}) hash-${assetPackage}`);
+}
 console.log(`  Port:         ${port}`);
-console.log(`  Price/min:    ${pricing.pricePerMinuteCSPR} CSPR`);
+console.log(`  Price/min:    ${pricing.pricePerMinuteCSPR} ${isLocal ? 'CSPR' : assetSymbol}`);
 console.log(`  Boringtun API: ${boringtunApi}`);
 console.log(`  Renew window: last ${pricing.renewWindowSeconds}s before expiry`);
 
-const facilitatorClient = new LocalFacilitatorClient({
-  nodeUrl: casperNodeUrl,
-  networkName: casperNetworkName,
-  verifyBalance: process.env.VERIFY_BALANCE === '1',
-});
-const x402Server = new x402ResourceServer(facilitatorClient);
-x402Server.register(CASPER_TESTNET_CAIP2, new ExactCasperScheme());
+// Official CEP-18 exact scheme (cloud) — settle via transfer_with_authorization.
+const cloudScheme = new ExactCasperScheme()
+  .registerAsset(caip2, assetPackage, assetDecimals)
+  .registerMoneyParser(async (amount) => ({
+    asset: assetPackage,
+    amount: BigInt(Math.round(amount * 10 ** assetDecimals)).toString(),
+    extra: {
+      name: assetName,
+      symbol: assetSymbol,
+      version: assetVersion,
+      decimals: String(assetDecimals),
+    },
+  }));
 
-const paymentConfig = createPaymentConfig(casperPayTo, sessionStore);
+const x402Server = new x402ResourceServer(facilitatorClient);
+x402Server.register(activeCaip2, isLocal ? new NativeCasperScheme() : cloudScheme);
+
+const paymentConfig = createPaymentConfig(activePayTo, sessionStore, {
+  network: activeCaip2,
+  csprAsset: isLocal ? CSPR_ASSET : undefined,
+});
 const httpResourceServer = new x402HTTPResourceServer(x402Server, paymentConfig).onProtectedRequest(
   createVpnProtectedRequestHook(sessionStore)
 );
@@ -143,6 +217,22 @@ app.get('/health', async (c) => {
 
 app.get('/pricing', createPricingHandler());
 
+// X402 balance of the app's pay-from account — lets the client show the balance
+// and pre-flight that it covers a session before settling (avoids a doomed
+// CEP-18 transfer_with_authorization that reverts with User error 60001).
+app.get('/balance/:account', async (c) => {
+  if (isLocal) {
+    // Local mode pays in native CSPR (no CEP-18 balance to report).
+    return c.json({ mode: 'local', account: c.req.param('account'), balance: null, symbol: 'CSPR' });
+  }
+  try {
+    const balance = await getCep18Balance(c.req.param('account'));
+    return c.json(balance);
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : String(e) }, 400);
+  }
+});
+
 // Browser-signing entry: redirect to the client pay page, preserving query params.
 app.get('/pay', (c) => {
   const url = new URL(c.req.url);
@@ -154,8 +244,10 @@ app.get('/session/:wireguardPublicKey', createSessionStatusHandler(serverEnv));
 app.get('/info', (c) =>
   c.json({
     service: 'xelt-x402',
-    network: 'Casper Testnet',
-    receiver: casperPayTo,
+    network: caip2,
+    receiver: payeeAddress,
+    asset: { name: assetName, symbol: assetSymbol, package: assetPackage },
+    facilitator: facilitatorUrl,
     endpoints: {
       paid: ['POST /connect', 'POST /renew'],
       free: ['GET /health', 'GET /info', 'GET /pricing', 'GET /session/:wireguardPublicKey', 'POST /session/clear'],

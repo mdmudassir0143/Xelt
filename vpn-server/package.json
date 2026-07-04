@@ -10,13 +10,15 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@casper-ecosystem/casper-eip-712": "^1.2.1",
     "@hono/node-server": "^2.0.2",
-    "x402-casper": "file:../packages/x402-casper",
+    "@make-software/casper-x402": "^1.0.0",
     "@x402/core": "^2.17.0",
     "@x402/hono": "^2.17.0",
     "casper-js-sdk": "^5.0.12",
     "dotenv": "^17.4.2",
-    "hono": "^4.12.19"
+    "hono": "^4.12.19",
+    "x402-casper": "file:../packages/x402-casper"
   },
   "devDependencies": {
     "@types/node": "^25.8.0",

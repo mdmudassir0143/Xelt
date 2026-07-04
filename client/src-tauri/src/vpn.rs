@@ -1597,6 +1597,40 @@ fn key_path() -> std::path::PathBuf {
     dir.join("client_key")
 }
 
+// ── App-managed Casper payment key (PEM) ─────────────────────────────────────
+// The webview generates a Casper ed25519 key (casper-js-sdk) and signs the x402
+// EIP-712 authorizations locally; Rust just persists the PEM at ~/.xelt so the
+// account is stable across launches.
+
+fn casper_key_path() -> std::path::PathBuf {
+    let dir = dirs::home_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join(".xelt");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join("casper_key.pem")
+}
+
+pub fn read_casper_key_pem() -> Result<Option<String>, String> {
+    let path = casper_key_path();
+    if !path.exists() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|e| format!("Failed to read Casper key: {e}"))
+}
+
+pub fn write_casper_key_pem(pem: &str) -> Result<(), String> {
+    let path = casper_key_path();
+    std::fs::write(&path, pem).map_err(|e| format!("Failed to write Casper key: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
 fn load_or_create_key() -> Result<StaticSecret, String> {
     let path = key_path();
     if path.exists() {

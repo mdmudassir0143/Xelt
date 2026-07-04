@@ -156,6 +156,9 @@ export function createPricingHandler() {
       durationMinutes,
       priceCSPR: priceDescription(durationMinutes, pricing),
       pricePerMinuteCSPR: `${pricing.pricePerMinuteCSPR} CSPR`,
+      // Numeric total (in token units) so the client can pre-flight the payer's
+      // balance before settling. Same figure the money parser turns into base units.
+      totalAmount: durationMinutes * pricing.pricePerMinuteCSPR,
       renewWindowSeconds: pricing.renewWindowSeconds,
       minSessionMinutes: pricing.minSessionMinutes,
       maxSessionMinutes: pricing.maxSessionMinutes,

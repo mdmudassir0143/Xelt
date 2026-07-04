@@ -1,7 +1,8 @@
-import { CASPER_TESTNET_CAIP2, CSPR_ASSET } from 'x402-casper';
 import type { RoutesConfig, HTTPRequestContext } from '@x402/core/server';
 
-import { loadPricingConfig, priceForDuration, resolveDurationMinutes } from './services/pricing.js';
+import { loadPricingConfig, resolveDurationMinutes } from './services/pricing.js';
+
+const CASPER_TESTNET_CAIP2 = (process.env.CAIP2_CHAIN_ID || 'casper:casper-test') as `${string}:${string}`;
 import type { SessionStore } from './services/sessionStore.js';
 import type { ParsedRequestBody } from './types/vpn.js';
 
@@ -22,13 +23,22 @@ function requireWireGuardKey(body: ParsedRequestBody | null): string {
 }
 
 /**
- * x402 payment routes for Xelt (Casper native CSPR).
+ * x402 payment routes for Xelt.
  *
  * POST /connect — first-time VPN access (user picks session duration → price)
  * POST /renew   — extend session in the last 30 seconds before expiry
+ *
+ * opts.csprAsset is set only in local (native-CSPR) mode; in cloud mode the
+ * scheme declares the CEP-18 asset itself.
  */
-export function createPaymentConfig(casperPayTo: string, sessionStore: SessionStore): RoutesConfig {
+export function createPaymentConfig(
+  casperPayTo: string,
+  sessionStore: SessionStore,
+  opts?: { network?: `${string}:${string}`; csprAsset?: string }
+): RoutesConfig {
   const pricing = loadPricingConfig();
+  const network = opts?.network ?? CASPER_TESTNET_CAIP2;
+  const extra = opts?.csprAsset ? { asset: opts.csprAsset } : undefined;
 
   const dynamicPrice =
     (route: 'connect' | 'renew') =>
@@ -42,7 +52,9 @@ export function createPaymentConfig(casperPayTo: string, sessionStore: SessionSt
       }
 
       const minutes = resolveDurationMinutes(body, pricing, fallbackMinutes);
-      return priceForDuration(minutes, pricing);
+      // Plain decimal token amount (e.g. "12.5") → the scheme's money parser
+      // converts it to base units for the CEP-18 asset.
+      return String(minutes * pricing.pricePerMinuteCSPR);
     };
 
   return {
@@ -51,12 +63,12 @@ export function createPaymentConfig(casperPayTo: string, sessionStore: SessionSt
         {
           scheme: 'exact',
           price: dynamicPrice('connect'),
-          network: CASPER_TESTNET_CAIP2,
+          network,
           payTo: casperPayTo,
-          extra: { asset: CSPR_ASSET },
+          ...(extra ? { extra } : {}),
         },
       ],
-      description: 'Xelt VPN connect — pay CSPR for encrypted tunnel access (duration × price/min)',
+      description: 'Xelt VPN connect — pay to unlock an encrypted tunnel (duration × price/min)',
       mimeType: 'application/json',
       unpaidResponseBody: async () => ({
         contentType: 'application/json',
@@ -75,9 +87,9 @@ export function createPaymentConfig(casperPayTo: string, sessionStore: SessionSt
         {
           scheme: 'exact',
           price: dynamicPrice('renew'),
-          network: CASPER_TESTNET_CAIP2,
+          network,
           payTo: casperPayTo,
-          extra: { asset: CSPR_ASSET },
+          ...(extra ? { extra } : {}),
         },
       ],
       description: 'Xelt VPN renew — extend an active session',
