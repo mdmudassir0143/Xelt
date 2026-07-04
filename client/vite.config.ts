@@ -45,6 +45,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         pay: resolve(__dirname, 'pay.html'),
+        receipt: resolve(__dirname, 'receipt.html'),
         landing: resolve(__dirname, 'landing.html'),
       },
     },

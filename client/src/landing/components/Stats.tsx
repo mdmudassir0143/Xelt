@@ -2,9 +2,9 @@ import { Reveal, RevealItem, PaintBlob } from './primitives';
 
 const STATS = [
   { value: '402', label: 'the handshake that opens your tunnel', accent: 'text-sun' },
-  { value: '2.5', label: 'CSPR per minute, pay as you go', accent: 'text-pink' },
-  { value: '1–60', label: 'minute sessions you choose', accent: 'text-sky' },
-  { value: '0', label: 'accounts, logins or subscriptions', accent: 'text-paper' },
+  { value: '1', label: 'X402 per minute, pay as you go', accent: 'text-pink' },
+  { value: '1-60', label: 'minute sessions you choose', accent: 'text-sky' },
+  { value: '0', label: 'gas, accounts or subscriptions', accent: 'text-paper' },
 ];
 
 export function Stats() {
@@ -28,7 +28,7 @@ export function Stats() {
             Pricing, by the numbers
           </span>
           <h2 className="mt-3 font-display text-[clamp(2rem,5vw,3.4rem)] font-bold leading-[0.98] tracking-tightest">
-            Privacy priced by the minute, paid in CSPR on Casper.
+            Privacy priced by the minute, paid in the X402 token on Casper.
           </h2>
         </RevealItem>
 

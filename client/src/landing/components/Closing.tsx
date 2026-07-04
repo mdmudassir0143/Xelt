@@ -18,7 +18,7 @@ export function CTA() {
 
       <Reveal className="relative mx-auto max-w-4xl text-center">
         <RevealItem className="mb-5 inline-flex tape rounded-lg bg-paper px-4 py-2 font-mono text-[12px] text-ink/70">
-          your first minute is one signature away
+          your first minute is one tap away
         </RevealItem>
         <RevealItem
           as="div"
@@ -28,8 +28,8 @@ export function CTA() {
           <span className="text-splash">BY THE MINUTE.</span>
         </RevealItem>
         <RevealItem as="p" className="mx-auto mt-6 max-w-md leading-relaxed text-ink/65">
-          Fund a Casper Testnet wallet from the faucet, open Xelt, and pay for
-          your first encrypted minute. No account to create.
+          Fund Xelt's built-in account with a few X402 tokens, pick your minutes,
+          and pay for your first encrypted minute gasless. No account to create.
         </RevealItem>
         <RevealItem className="mt-9 flex flex-wrap justify-center gap-3">
           <MagneticButton variant="solid" icon={<Arrow />}>
@@ -44,8 +44,8 @@ export function CTA() {
 
 const FOOTER_COLS = [
   { head: 'Product', links: ['How it works', 'Pricing', 'Download', 'Testnet faucet'] },
-  { head: 'Build', links: ['Quickstart', 'x402-casper', 'boringtun', 'GitHub'] },
-  { head: 'Protocol', links: ['x402', 'Casper', 'WireGuard', 'Facilitator'] },
+  { head: 'Build', links: ['Quickstart', 'boringtun', 'GitHub'] },
+  { head: 'Protocol', links: ['x402', 'CEP-18 X402', 'CSPR.cloud facilitator', 'WireGuard'] },
 ];
 
 export function Footer() {
@@ -58,8 +58,8 @@ export function Footer() {
               Xelt
             </span>
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-paper/55">
-              A pay-per-minute VPN. CSPR on Casper, encrypted with WireGuard. No
-              accounts, no subscriptions.
+              A pay-per-minute VPN. x402 payments in the X402 token on Casper,
+              encrypted with WireGuard. No accounts, no subscriptions.
             </p>
           </div>
           {FOOTER_COLS.map((col) => (
@@ -85,7 +85,7 @@ export function Footer() {
 
         <div className="mt-14 flex flex-col items-start justify-between gap-3 border-t border-white/10 pt-6 font-mono text-[12px] text-paper/45 sm:flex-row sm:items-center">
           <span>
-            © {new Date().getFullYear()} Xelt · CSPR on Casper Testnet ·
+            © {new Date().getFullYear()} Xelt · X402 on Casper Testnet ·
             WireGuard
           </span>
           <span className="flex items-center gap-2">

@@ -27,6 +27,20 @@ export function setCachedApiBase(base: string): void {
   cachedApiBase = base.replace(/\/$/, '');
 }
 
+/** Force the next ensureX402ApiBase() to re-probe (e.g. routes changed after connect). */
+export function clearCachedApiBase(): void {
+  cachedApiBase = null;
+}
+
+/** True for transport failures (server unreachable), not HTTP/payment errors. */
+function isNetworkError(e: unknown): boolean {
+  if (e instanceof TypeError) return true; // fetch throws TypeError on network failure
+  const m = e instanceof Error ? e.message : String(e);
+  return /failed to fetch|load failed|networkerror|network request failed|fetch failed|aborted/i.test(
+    m
+  );
+}
+
 /** Resolve x402 API base URL for local or remote VPN server. */
 export function x402ApiBase(serverIp?: string): string {
   if (cachedApiBase) return cachedApiBase;
@@ -197,14 +211,26 @@ export async function vpnRenewWithPaymentCloud(
   durationMinutes: number,
   serverIp?: string
 ): Promise<VpnRenewResponse> {
-  const base = await ensureX402ApiBase(serverIp);
-  const fetchFn = await createCloudX402Fetch(signer);
-  return paidRequest<VpnRenewResponse>(
-    fetchFn,
-    `${base}/renew`,
-    { wireguardPublicKey, durationMinutes, payerPublicKey: signer.accountAddress() },
-    'Renew'
-  );
+  const attempt = async () => {
+    const base = await ensureX402ApiBase(serverIp);
+    const fetchFn = await createCloudX402Fetch(signer);
+    return paidRequest<VpnRenewResponse>(
+      fetchFn,
+      `${base}/renew`,
+      { wireguardPublicKey, durationMinutes, payerPublicKey: signer.accountAddress() },
+      'Renew'
+    );
+  };
+  try {
+    return await attempt();
+  } catch (e) {
+    // Renew often runs while the tunnel is up; a transport blip may mean the cached
+    // API base is stale (routing changed). Re-probe once, then retry. Payment/HTTP
+    // errors (e.g. 60001) are not network errors and fall through to the caller.
+    if (!isNetworkError(e)) throw e;
+    clearCachedApiBase();
+    return attempt();
+  }
 }
 
 /** Pay via x402 and connect VPN session on the server (registers WireGuard peer). */
@@ -438,6 +464,21 @@ export async function fetchX402Balance(
     const data = (await res.json()) as Partial<X402Balance> & { balance?: string | null };
     if (data == null || data.balance == null) return null; // local mode / error shape
     return data as X402Balance;
+  } catch {
+    return null;
+  }
+}
+
+/** Server metadata (payee + token symbol) for the transaction/account cards. */
+export async function fetchServerInfo(
+  serverIp?: string
+): Promise<{ receiver?: string; symbol?: string } | null> {
+  const base = await ensureX402ApiBase(serverIp);
+  try {
+    const res = await fetchWithTimeout(`${base}/info`, 5000);
+    if (!res.ok) return null;
+    const j = (await res.json()) as { receiver?: string; asset?: { symbol?: string } };
+    return { receiver: j.receiver, symbol: j.asset?.symbol };
   } catch {
     return null;
   }

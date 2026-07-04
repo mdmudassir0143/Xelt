@@ -8,9 +8,9 @@ import {
 
 const SNIPPETS = [
   { label: 'WireGuard', accent: 'bg-indigo', rot: '-rotate-3', pos: 'left-0 top-6' },
-  { label: 'No accounts', accent: 'bg-pink', rot: 'rotate-2', pos: 'right-2 top-0' },
+  { label: 'Gasless x402', accent: 'bg-pink', rot: 'rotate-2', pos: 'right-2 top-0' },
   { label: 'Pay-per-minute', accent: 'bg-sky', rot: 'rotate-3', pos: 'left-6 bottom-10' },
-  { label: 'x402 native', accent: 'bg-ember', rot: '-rotate-2', pos: 'right-0 bottom-2' },
+  { label: 'CEP-18 X402', accent: 'bg-ember', rot: '-rotate-2', pos: 'right-0 bottom-2' },
 ];
 
 export function Hero() {
@@ -53,9 +53,8 @@ export function Hero() {
             transition={{ delay: 0.6, duration: 0.7 }}
             className="mt-7 max-w-md text-lg leading-relaxed text-ink/70"
           >
-            Pay with <span className="font-semibold text-ink">CSPR</span>{' '}
-            and get an encrypted WireGuard tunnel for exactly as long as you
-            bought it. No accounts, no subscriptions, no logins.
+            Instant encrypted VPN with <span className="font-semibold text-ink">x402 protocol.</span><br />
+            No sign-up, no subscriptions, no hidden fees.
           </motion.p>
 
           <motion.div

@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { tauriInvokeSafe, tauriListenSafe, probeTauriIpc } from "./utils/tauriBridge";
 import type { SessionStatus } from "./utils/x402Vpn";
+import AccountCard from "./components/AccountCard";
+import { openReceipt } from "./utils/system";
 
 const SERVER_IP = import.meta.env.VITE_SERVER_IP || "127.0.0.1";
 const SESSION_MINUTES = Number(import.meta.env.VITE_SESSION_MINUTES || "5");
@@ -88,10 +90,18 @@ export default function App() {
   const [publicIpLoading, setPublicIpLoading] = useState(false);
   // Cloud mode: the app-managed Casper account you fund with the X402 token.
   const [casperAccount, setCasperAccount] = useState<string | null>(null);
+  // Its public key — the canonical id cspr.live resolves (the 00+hash address 400s).
+  const [casperPubKey, setCasperPubKey] = useState<string | null>(null);
   // Cloud mode: live X402 balance of that pay-from account (display + preflight).
   const [x402Bal, setX402Bal] = useState<{ balance: string; num: number; symbol: string } | null>(
     null
   );
+  // Cloud mode: payee + default-session price (for the account card + funding gate).
+  const [payee, setPayee] = useState<string | null>(null);
+  const [sessionPrice, setSessionPrice] = useState<number | null>(null);
+  // False when a session-status poll can't reach the payment server (tunnel killed
+  // egress). We keep showing the session so RENEW never disappears.
+  const [serverReachable, setServerReachable] = useState(true);
   // Ticks every second so the countdown is live (server only polls every few seconds).
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -129,7 +139,9 @@ export default function App() {
     import("./utils/casperKey")
       .then(({ getCasperAccount }) => getCasperAccount())
       .then((acct) => {
-        if (!cancelled) setCasperAccount(acct.accountAddress);
+        if (cancelled) return;
+        setCasperAccount(acct.accountAddress);
+        setCasperPubKey(acct.publicKey);
       })
       .catch(() => {});
     return () => {
@@ -156,11 +168,24 @@ export default function App() {
     if (tauriReady !== true) return;
     try {
       const wgPubkey = await tauriInvokeSafe<string>("get_pubkey");
-      const { fetchSessionStatus } = await import("./utils/x402Vpn");
-      const info = await fetchSessionStatus(wgPubkey, SERVER_IP);
-      setSessionInfo(info.active ? info : null);
+      const { fetchSessionStatus, clearCachedApiBase } = await import("./utils/x402Vpn");
+      let info: SessionStatus;
+      try {
+        info = await fetchSessionStatus(wgPubkey, SERVER_IP);
+      } catch {
+        // The cached API base can go stale once the tunnel changes routes (e.g. a
+        // LAN IP that's now tunneled). Loopback stays reachable — re-probe and retry
+        // once before we ever flag the server as offline.
+        clearCachedApiBase();
+        info = await fetchSessionStatus(wgPubkey, SERVER_IP);
+      }
+      setServerReachable(true);
+      setSessionInfo(info.active ? info : null); // server is source of truth on success
     } catch {
-      setSessionInfo(null);
+      // Still couldn't reach the payment server. Do NOT wipe an active session:
+      // that would hide the countdown and RENEW. The local-expiry effect still
+      // ends the session when its countdown hits 0.
+      setServerReachable(false);
     }
   }, [tauriReady]);
 
@@ -183,6 +208,27 @@ export default function App() {
     const id = setInterval(refreshX402Balance, 30000);
     return () => clearInterval(id);
   }, [casperAccount, refreshX402Balance]);
+
+  // Cloud mode: fetch payee + the default-session price once (account card funding
+  // gate + transaction card). Fails open — the card just shows less detail.
+  useEffect(() => {
+    if (PAYMENT_MODE !== "cloud" || !casperAccount) return;
+    let cancelled = false;
+    void (async () => {
+      const { fetchServerInfo, fetchPricing } = await import("./utils/x402Vpn");
+      const [info, quote] = await Promise.all([
+        fetchServerInfo(SERVER_IP),
+        fetchPricing(SESSION_MINUTES, SERVER_IP).catch(() => null),
+      ]);
+      if (cancelled) return;
+      if (info?.receiver) setPayee(info.receiver);
+      const total = quote ? Number(quote.totalAmount) : NaN;
+      if (Number.isFinite(total)) setSessionPrice(total);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [casperAccount]);
 
   const startTunnel = useCallback(
     async (reg: PaymentCompleteEvent) => {
@@ -517,6 +563,9 @@ export default function App() {
         );
         const signer = await getCasperSigner();
 
+        // Amount for this session (used by the pre-flight guard + the tx card).
+        const required = Number((await fetchPricing(connectMinutes, SERVER_IP))?.totalAmount);
+
         // Pre-flight: don't ask the facilitator to settle a transfer the pay-from
         // account can't cover — a doomed CEP-18 transfer still burns gas and comes
         // back as the cryptic `User error: 60001` (InsufficientBalance). Fail open
@@ -525,7 +574,6 @@ export default function App() {
         if (bal) {
           const held = Number(bal.balance);
           setX402Bal({ balance: bal.balance, num: held, symbol: bal.symbol });
-          const required = Number((await fetchPricing(connectMinutes, SERVER_IP))?.totalAmount);
           if (Number.isFinite(required) && held + 1e-9 < required) {
             throw new Error(
               `Not enough ${bal.symbol}: this ${connectMinutes}-min session costs ${required} ${bal.symbol}, ` +
@@ -537,6 +585,20 @@ export default function App() {
 
         const paid = await vpnConnectWithPaymentCloud(signer, wgPubkey, connectMinutes, SERVER_IP);
         void refreshX402Balance();
+        const amountLabel = `${Number.isFinite(required) ? required : ""} ${
+          bal?.symbol ?? "X402"
+        }`.trim();
+        // Open the pay.html-style receipt with all the details (cloud signs in-app,
+        // so there's no signing page — this is the equivalent "receipt" view).
+        void openReceipt({
+          route: "connect",
+          amount: amountLabel,
+          duration: connectMinutes,
+          expires: paid.expiresAt ?? undefined,
+          tunnelIp: paid.assigned_ip,
+          payee: payee ?? undefined,
+          txHash: paid.transactionHash,
+        });
         await startTunnel({
           server_public_key: paid.server_public_key,
           endpoint: paid.endpoint,
@@ -614,12 +676,13 @@ export default function App() {
         );
         const signer = await getCasperSigner();
 
+        const required = Number((await fetchPricing(renewMinutes, SERVER_IP))?.totalAmount);
+
         // Pre-flight the pay-from balance (see the connect handler) before settling.
         const bal = await fetchX402Balance(signer.accountAddress(), SERVER_IP);
         if (bal) {
           const held = Number(bal.balance);
           setX402Bal({ balance: bal.balance, num: held, symbol: bal.symbol });
-          const required = Number((await fetchPricing(renewMinutes, SERVER_IP))?.totalAmount);
           if (Number.isFinite(required) && held + 1e-9 < required) {
             setRenewModalOpen(false); // so the error bar is visible under the modal
             throw new Error(
@@ -629,8 +692,20 @@ export default function App() {
           }
         }
 
-        await vpnRenewWithPaymentCloud(signer, wgPubkey, renewMinutes, SERVER_IP);
+        const renewed = await vpnRenewWithPaymentCloud(signer, wgPubkey, renewMinutes, SERVER_IP);
         void refreshX402Balance();
+        const amountLabel = `${Number.isFinite(required) ? required : ""} ${
+          bal?.symbol ?? "X402"
+        }`.trim();
+        void openReceipt({
+          route: "renew",
+          amount: amountLabel,
+          duration: renewMinutes,
+          expires: renewed.expiresAt ?? undefined,
+          tunnelIp: renewed.assigned_ip,
+          payee: payee ?? undefined,
+          txHash: renewed.transactionHash,
+        });
         setSessionAction(null);
         setConnectPhase(null);
         setRenewModalOpen(false);
@@ -676,6 +751,14 @@ export default function App() {
   const expiringSoon = isConnected && secondsLeft != null && secondsLeft <= 30;
   // Disconnected but a paid session still has time left → offer a no-payment reconnect.
   const canReconnect = status === "disconnected" && Boolean(sessionInfo?.active);
+  // Cloud mode: pay-from account can't cover a default session → prompt to fund.
+  const needsFunding =
+    PAYMENT_MODE === "cloud" &&
+    !isConnected &&
+    !canReconnect &&
+    x402Bal != null &&
+    sessionPrice != null &&
+    x402Bal.num + 1e-9 < sessionPrice;
 
   const statusLabel = isConnected
     ? expiringSoon
@@ -715,43 +798,47 @@ export default function App() {
           </span>
           <span className="logo-word">Xelt</span>
         </span>
-        <div className={`status-pill ${isConnected ? "on" : ""} ${isError ? "err" : ""} ${expiringSoon ? "warn" : ""}`}>
-          <span className={`status-dot ${isConnected ? "on" : ""} ${isError ? "err" : ""} ${expiringSoon ? "warn" : ""}`} />
-          <span className="status-pill-text">{statusLabel}</span>
+        <div style={{ display: "flex", alignItems: "center" }}>
+          <div className={`status-pill ${isConnected ? "on" : ""} ${isError ? "err" : ""} ${expiringSoon ? "warn" : ""}`}>
+            <span className={`status-dot ${isConnected ? "on" : ""} ${isError ? "err" : ""} ${expiringSoon ? "warn" : ""}`} />
+            <span className="status-pill-text">{statusLabel}</span>
+          </div>
+          {isConnected && !serverReachable && (
+            <span className="offline-chip" title="Can't reach the payment server — countdown is local; RENEW will retry.">
+              <span className="dot" />
+              offline
+            </span>
+          )}
         </div>
       </div>
 
-      {walletAddress && (
+      {/* Local mode: simple wallet bar with the CSPR balance. */}
+      {walletAddress && PAYMENT_MODE !== "cloud" && (
         <div className="wallet-bar">
           <div className="wallet-left">
-            <span className="wallet-label">{PAYMENT_MODE === "cloud" ? "X402" : "CSPR"}</span>
+            <span className="wallet-label">CSPR</span>
             <span className="wallet-addr">{shortAddr(walletAddress)}</span>
           </div>
           <div className="wallet-right">
-            <span className="wallet-bal">
-              {PAYMENT_MODE === "cloud"
-                ? x402Bal
-                  ? `${x402Bal.balance} ${x402Bal.symbol}`
-                  : "…"
-                : balance}
-            </span>
+            <span className="wallet-bal">{balance}</span>
           </div>
         </div>
       )}
 
-      {PAYMENT_MODE === "cloud" && casperAccount && !isConnected && !walletAddress && (
-        <div className="wallet-bar" title="Fund this account with X402 tokens to pay for sessions">
-          <div className="wallet-left">
-            <span className="wallet-label">X402</span>
-            <span className="wallet-addr">{shortAddr(casperAccount)}</span>
-          </div>
-          <div className="wallet-right">
-            <span className="wallet-bal">
-              {x402Bal ? `${x402Bal.balance} ${x402Bal.symbol}` : "…"}
-            </span>
-          </div>
-        </div>
-      )}
+      {/* Cloud mode, pre-connect ONLY: fresh, idle, no active session and not mid-pay.
+          (Otherwise the session box / paying UI covers this state.) */}
+      {PAYMENT_MODE === "cloud" &&
+        casperAccount &&
+        !isConnected &&
+        !showSessionActions &&
+        connectPhase === null && (
+          <AccountCard
+            address={casperAccount}
+            publicKey={casperPubKey}
+            balance={x402Bal}
+            sessionPrice={sessionPrice}
+          />
+        )}
 
       <div className="ip-bar">
         <div className="ip-row">
@@ -799,7 +886,7 @@ export default function App() {
         )}
       </div>
 
-      {canReconnect && !successMessage && !error && (
+      {canReconnect && connectPhase === null && !successMessage && !error && (
         <div className="success-bar">
           Paid session active - click RE-CONNECT to resume (no new payment).
         </div>
@@ -916,7 +1003,7 @@ export default function App() {
       <button
         className={`btn-action ${isConnected || isError ? "disconnect" : ""} ${isLoading ? "loading" : ""}`}
         onClick={handleClick}
-        disabled={isLoading}
+        disabled={isLoading || needsFunding}
       >
         {isLoading
           ? connectPhase === "paying" || connectPhase === "renew"
@@ -926,7 +1013,9 @@ export default function App() {
             ? "DISCONNECT"
             : canReconnect
               ? "RE-CONNECT"
-              : "CONNECT"}
+              : needsFunding
+                ? "FUND TO CONNECT"
+                : "CONNECT"}
       </button>
 
       <div className="footer">

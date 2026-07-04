@@ -17,21 +17,18 @@ export function CodeShowcase() {
             className="font-display text-[clamp(2rem,5vw,3.2rem)] font-bold leading-[0.98] tracking-tightest"
           >
             Wrap fetch. <br />
-            <span className="text-splash">Pay in CSPR.</span>
+            <span className="text-splash">Pay in X402.</span>
           </RevealItem>
           <RevealItem as="p" className="mt-5 max-w-md leading-relaxed text-ink/70">
-            Xelt is a faithful port of x402 to native CSPR. Wrap your fetch with
-            a Casper signer and a <code className="font-mono text-[13px]">402</code>{' '}
-            from <code className="font-mono text-[13px]">/connect</code> gets paid,
-            settled on-chain, and retried — handing you the WireGuard config back.
+            Xelt speaks x402 over a CEP-18 token. Wrap your fetch with a Casper
+            signer; a 402 gets signed,
+            settled on Casper by the CSPR.cloud facilitator, and retried handing
+            you the WireGuard config back.
           </RevealItem>
           <RevealItem className="mt-8 flex flex-wrap gap-3">
             <MagneticButton variant="solid" icon={<Arrow />}>
               Read the quickstart
             </MagneticButton>
-            <span className="self-center font-mono text-[13px] text-ink/55">
-              npm i x402-casper
-            </span>
           </RevealItem>
         </Reveal>
 
@@ -62,24 +59,20 @@ export function CodeShowcase() {
 function Code() {
   return (
     <code className="text-white/85">
-      <span className="text-white/35">// pay-per-minute VPN access, paid in CSPR</span>
+      <span className="text-white/35">// pay-per-minute VPN, paid in the X402 token (gasless)</span>
       {'\n'}
       <K>import</K> {'{ '}
       <V>wrapFetchWithPayment</V>
       {' }'} <K>from</K> <S>'@x402/fetch'</S>
-      {'\n'}
-      <K>import</K> {'{ '}
-      <V>ExactCasperScheme</V>
-      {' }'} <K>from</K> <S>'x402-casper/exact/client'</S>
       {'\n\n'}
       <K>const</K> <V>pay</V> = <F>wrapFetchWithPayment</F>(<V>fetch</V>,{' '}
       <V>signer</V>, {'{'}
       {'\n  '}
-      schemes: [<K>new</K> <F>ExactCasperScheme</F>()], <span className="text-white/35">// native CSPR</span>
+      schemes: [<K>new</K> <F>ExactCasperScheme</F>()], <span className="text-white/35">// CEP-18 X402</span>
       {'\n'}
       {'}'})
       {'\n\n'}
-      <span className="text-white/35">// 402 → sign CSPR transfer → settle on Casper → 200</span>
+      <span className="text-white/35">// 402 → sign transfer_with_authorization → facilitator settles → 200</span>
       {'\n'}
       <K>const</K> <V>res</V> = <K>await</K> <F>pay</F>(
       <S>'http://localhost:4021/connect'</S>, {'{'}

@@ -4,15 +4,15 @@ const STEPS = [
   {
     n: '01',
     title: 'Pick how long you need',
-    body: 'Open the app and choose a session — anywhere from 1 to 60 minutes. The price is just duration × rate, 2.5 CSPR per minute. No plan, no commitment.',
+    body: 'Open the app and choose a session, 1 to 60 minutes. The price is just duration × rate, 1 X402 per minute. No plan, no commitment.',
     accent: 'text-indigo',
     dot: 'bg-indigo',
     offset: 'lg:mt-0',
   },
   {
     n: '02',
-    title: 'Approve one CSPR transfer',
-    body: 'The app opens a pay page in your browser. Connect Casper Wallet and approve a single CSPR transfer — that one signature is your whole checkout.',
+    title: 'Pay in one tap, no gas',
+    body: "Xelt signs an x402 payment authorization with its own built-in Casper key, no browser wallet, no gas to top up. One tap and checkout's done.",
     accent: 'text-pink',
     dot: 'bg-pink',
     offset: 'lg:mt-16',
@@ -20,7 +20,7 @@ const STEPS = [
   {
     n: '03',
     title: 'Your tunnel comes up',
-    body: 'Xelt settles the payment on Casper, registers your WireGuard peer, and brings the encrypted tunnel up. Renew in the last 30 seconds to keep it alive.',
+    body: 'The CSPR.cloud facilitator relays the X402 transfer on-chain and covers the gas, Xelt registers your WireGuard peer, and the encrypted tunnel comes up. Renew in the last 30 seconds to keep it alive.',
     accent: 'text-ember',
     dot: 'bg-ember',
     offset: 'lg:mt-8',
@@ -39,7 +39,7 @@ export function Flow() {
           className="mb-16 max-w-2xl font-display text-[clamp(2rem,5vw,3.4rem)] font-bold leading-[0.98] tracking-tightest"
         >
           Three steps. One{' '}
-          <span className="text-splash">signature.</span> An encrypted tunnel.
+          <span className="text-splash">tap.</span><br /> An encrypted tunnel.
         </RevealItem>
 
         <ol className="grid gap-10 lg:grid-cols-3 lg:gap-6">

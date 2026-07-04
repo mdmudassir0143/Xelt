@@ -119,6 +119,22 @@ fn casper_key_write(pem: String) -> Result<(), String> {
     vpn::write_casper_key_pem(&pem)
 }
 
+/// Open a URL in the system browser. Restricted to the Casper testnet explorer and
+/// the app's own local pages (the receipt page) so the webview can't be tricked
+/// into opening arbitrary external URLs.
+#[tauri::command]
+#[allow(deprecated)] // shell().open matches open_payment_browser; opener plugin is the newer API.
+async fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_shell::ShellExt;
+    let allowed = url.starts_with("https://testnet.cspr.live/")
+        || url.starts_with("http://localhost:")
+        || url.starts_with("http://127.0.0.1:");
+    if !allowed {
+        return Err("refused: only testnet.cspr.live or local app URLs are allowed".into());
+    }
+    app.shell().open(&url, None).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_localhost::Builder::new(1421).build())
@@ -163,6 +179,7 @@ pub fn run() {
             get_pubkey,
             casper_key_read,
             casper_key_write,
+            open_external,
             check_sudo,
             api_health::get_x402_api_base,
             api_health::fetch_server_health,

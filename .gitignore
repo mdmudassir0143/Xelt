@@ -11,3 +11,6 @@ dist/
 target/
 
 client/src-tauri/target/
+
+# superpowers brainstorm mockups (visual companion)
+.superpowers/

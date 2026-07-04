@@ -29,11 +29,11 @@ export function Features() {
               </h3>
               <p className="mt-4 max-w-sm leading-relaxed text-paper/80">
                 No monthly bill and no auto-renew. You pay for the exact session
-                you bought 2.5 CSPR a minute and never a cent more for time
+                you bought 1 X402 a minute and never a token more for time
                 you didn't use.
               </p>
               <div className="mt-8 flex gap-2 font-mono text-[13px] text-paper/90">
-                <Pill>2.5 CSPR / min</Pill>
+                <Pill>1 X402 / min</Pill>
                 <Pill>1–60 min sessions</Pill>
               </div>
             </article>
@@ -51,7 +51,8 @@ export function Features() {
                   No accounts
                 </h3>
                 <p className="mt-1 text-sm leading-relaxed text-ink/65">
-                  Your Casper Wallet is the only login. Nothing to sign up for.
+                  No signup, no wallet extension. Xelt holds its own key, fund it
+                  once with X402 and go.
                 </p>
               </div>
             </article>
@@ -83,8 +84,8 @@ export function Features() {
                   Settles on Casper
                 </h3>
                 <p className="mt-1 text-sm leading-relaxed text-ink/70">
-                  Every session is a real CSPR transfer, verified and final
-                  on-chain. No invoices, no chargebacks.
+                  Every session is a X402 transfer, settled on Casper by the
+                 facilitator, final on-chain. No invoices, no chargebacks.
                 </p>
               </div>
             </article>
@@ -98,11 +99,11 @@ export function Features() {
                 Open protocol
               </span>
               <h3 className="mt-3 font-display text-xl font-semibold tracking-tight">
-                x402 on native CSPR
+                Gasless x402 + CEP-18
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-paper/70">
-                A faithful port of x402 to Casper. Standard HTTP 402 semantics —
-                no proprietary SDK, no lock-in.
+                x402 over a CEP-18 token with transfer-with-authorization. You sign,
+                the facilitator submits and pays the gas. Standard HTTP 402, no lock-in.
               </p>
             </article>
           </RevealItem>

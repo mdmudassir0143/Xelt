@@ -45,6 +45,19 @@ fn split_tunnel_enabled() -> bool {
     )
 }
 
+/// A loopback server means a same-machine demo — a full tunnel there has no real
+/// internet egress and would just kill the user's connection, so we always route
+/// only the VPN subnet (split tunnel) for it. Set `XELT_SPLIT_TUNNEL=1` to force it
+/// for any server.
+fn is_loopback_server(ip: &str) -> bool {
+    matches!(ip.trim(), "127.0.0.1" | "localhost" | "::1")
+}
+
+/// Whether to use split-tunnel routing for this connection.
+fn use_split_tunnel(server_ip: &str) -> bool {
+    split_tunnel_enabled() || is_loopback_server(server_ip)
+}
+
 /// WireGuard subnet routed through the tunnel in split-tunnel mode (server is 10.0.0.1).
 const VPN_SUBNET: &str = "10.0.0.0/24";
 
@@ -388,7 +401,7 @@ impl VpnManager {
         // ── 9. Set DNS ─────────────────────────────────────────────────────
         // In split-tunnel mode, leave DNS on the original resolver — the public
         // DNS servers would otherwise be routed into a tunnel with no egress.
-        if !split_tunnel_enabled() {
+        if !use_split_tunnel(active_server_ip) {
             if let Err(e) = set_vpn_dns() {
                 cleanup.run();
                 return Err(e);
@@ -958,9 +971,9 @@ fn configure_interface_ip(_: &str, _: &str, _: &str) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn configure_full_tunnel(iface: &str, server_ip: &str, original_gw: &str) -> Result<(), String> {
-    if split_tunnel_enabled() {
-        // Demo mode: leave the default route on the physical interface (internet
-        // stays up) and only send the VPN subnet through the tunnel.
+    if use_split_tunnel(server_ip) {
+        // Demo / same-machine mode: leave the default route on the physical interface
+        // (internet stays up) and only send the VPN subnet through the tunnel.
         log::info!("[vpn] split-tunnel mode: routing only {VPN_SUBNET} via {iface}");
         run_sudo(&["route", "add", "-net", VPN_SUBNET, "-interface", iface])?;
         return Ok(());
@@ -981,8 +994,8 @@ fn configure_full_tunnel(iface: &str, server_ip: &str, original_gw: &str) -> Res
 }
 
 #[cfg(target_os = "linux")]
-fn configure_full_tunnel(iface: &str, _server_ip: &str, _original_gw: &str) -> Result<(), String> {
-    if split_tunnel_enabled() {
+fn configure_full_tunnel(iface: &str, server_ip: &str, _original_gw: &str) -> Result<(), String> {
+    if use_split_tunnel(server_ip) {
         log::info!("[vpn] split-tunnel mode: routing only {VPN_SUBNET} via {iface}");
         run_sudo(&["ip", "route", "add", VPN_SUBNET, "dev", iface])?;
         return Ok(());

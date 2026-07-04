@@ -50,7 +50,7 @@ export function resolveDurationMinutes(
 /** x402 price string the Casper scheme parses, e.g. "2.5 CSPR". */
 export function priceForDuration(minutes: number, config: PricingConfig): string {
   const total = minutes * config.pricePerMinuteCSPR;
-  return `${total} CSPR`;
+  return `${total} X402`;
 }
 
 export function priceDescription(minutes: number, config: PricingConfig): string {
