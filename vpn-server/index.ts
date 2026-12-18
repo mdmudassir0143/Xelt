@@ -1,9 +1,11 @@
 /**
  * Xelt — x402 Resource Server (Casper)
  *
- * Two payment-protected endpoints:
- *   POST /connect — pay to start a VPN session
- *   POST /renew   — pay to extend session (last 30s before expiry)
+ * Payment-protected endpoints:
+ *   POST /connect       — pay to start a WireGuard VPN session (desktop app)
+ *   POST /renew         — pay to extend session (last 30s before expiry)
+ *   POST /proxy/connect — pay for minutes on the authenticated HTTP proxy (Chrome extension)
+ *   POST /proxy/renew   — pay to extend a proxy session
  *
  * Payments settle via the hosted CSPR.cloud x402 facilitator using the official
  * @make-software/casper-x402 exact scheme (CEP-18 transfer_with_authorization).
@@ -41,6 +43,16 @@ import { probeBoringtunHealth } from './services/boringtun.js';
 import { startSessionExpiryWorker } from './services/sessionExpiry.js';
 import { payPageRedirect } from './services/payPage.js';
 import { getCep18Balance } from './services/tokenBalance.js';
+import { ProxySessionStore, startProxyExpiryWorker } from './services/proxySessionStore.js';
+import { ProxyGateway } from './services/proxyGateway.js';
+import {
+  createProxySettlementMiddleware,
+  createProxyConnectHandler,
+  createProxyRenewHandler,
+  createProxySessionStatusHandler,
+  createProxyDisconnectHandler,
+  type ProxyEnv,
+} from './handlers/proxy.js';
 
 config();
 
@@ -68,6 +80,9 @@ const casperNetworkName = process.env.CASPER_NETWORK_NAME || 'casper-test';
 
 const port = parseInt(process.env.PORT || '4021', 10);
 const boringtunApi = process.env.BORINGTUN_API_URL || 'http://127.0.0.1:8080';
+const proxyPort = parseInt(process.env.PROXY_PORT || '8899', 10);
+const proxyBind = process.env.PROXY_BIND || '0.0.0.0';
+const proxyPublicHost = process.env.PROXY_PUBLIC_HOST || 'localhost';
 
 if (isLocal ? !csprPayTo : !payeeAddress || !assetPackage) {
   console.error(
@@ -83,6 +98,17 @@ const pricing = loadPricingConfig();
 const sessionStore = new SessionStore();
 const serverEnv = { sessionStore };
 startSessionExpiryWorker(sessionStore);
+
+// Proxy gateway (Chrome extension path) — independent of boringtun.
+const proxyStore = new ProxySessionStore();
+const proxyGateway = new ProxyGateway({
+  store: proxyStore,
+  // Local dev/testing only: PROXY_ALLOW_PRIVATE=1 lets sessions reach loopback/LAN hosts.
+  allowPrivateDestinations: process.env.PROXY_ALLOW_PRIVATE === '1',
+  log: (m) => console.log(m),
+});
+const proxyEnv: ProxyEnv = { proxyStore, proxyPublicHost, proxyPort };
+startProxyExpiryWorker(proxyStore);
 
 // Pick facilitator + scheme + payee for the active mode.
 const activeCaip2 = (isLocal ? CASPER_TESTNET_CAIP2 : caip2) as `${string}:${string}`;
@@ -146,14 +172,18 @@ x402Server.register(activeCaip2, isLocal ? new NativeCasperScheme() : cloudSchem
 const paymentConfig = createPaymentConfig(activePayTo, sessionStore, {
   network: activeCaip2,
   csprAsset: isLocal ? CSPR_ASSET : undefined,
+  proxyStore,
 });
 const httpResourceServer = new x402HTTPResourceServer(x402Server, paymentConfig).onProtectedRequest(
-  createVpnProtectedRequestHook(sessionStore)
+  createVpnProtectedRequestHook(sessionStore, proxyStore)
 );
 
 console.log('📋 Payment-protected endpoints:');
 console.log('   POST /connect — VPN session start (duration × price/min)');
 console.log(`   POST /renew   — extend session (last ${pricing.renewWindowSeconds}s only)`);
+console.log('   POST /proxy/connect — browser proxy session (duration × price/min)');
+console.log('   POST /proxy/renew   — extend browser proxy session');
+console.log(`  Proxy gateway: ${proxyBind}:${proxyPort} (advertised as ${proxyPublicHost}:${proxyPort})`);
 console.log();
 
 const app = new Hono();
@@ -197,11 +227,21 @@ app.use('*', async (c, next) => {
   console.log(`  → ${c.res.status}`);
 });
 
+// Settle-before-activate for /proxy/connect + /proxy/renew: MUST be registered
+// before the payment middleware so it observes the post-settlement response.
+app.use(createProxySettlementMiddleware(proxyEnv));
+
 app.use(paymentMiddlewareFromHTTPServer(httpResourceServer));
 
 // Paid handlers (only run after x402 verifies payment)
 app.post('/connect', createConnectHandler(serverEnv));
 app.post('/renew', createRenewHandler(serverEnv));
+app.post('/proxy/connect', createProxyConnectHandler(proxyEnv));
+app.post('/proxy/renew', createProxyRenewHandler(proxyEnv));
+
+// Proxy session helpers (Bearer <password>, no payment)
+app.get('/proxy/session/:sessionId', createProxySessionStatusHandler(proxyEnv));
+app.post('/proxy/disconnect', createProxyDisconnectHandler(proxyEnv));
 
 // Free helpers (not in payment config — no x402 required)
 app.post('/session/clear', createClearSessionHandler(serverEnv));
@@ -212,6 +252,7 @@ app.get('/health', async (c) => {
     service: 'xelt-x402',
     uptime: process.uptime(),
     boringtun,
+    proxy: { ok: proxyGateway.server.listening, port: proxyPort, activeSessions: proxyStore.size },
   });
 });
 
@@ -249,9 +290,19 @@ app.get('/info', (c) =>
     asset: { name: assetName, symbol: assetSymbol, package: assetPackage },
     facilitator: facilitatorUrl,
     endpoints: {
-      paid: ['POST /connect', 'POST /renew'],
-      free: ['GET /health', 'GET /info', 'GET /pricing', 'GET /session/:wireguardPublicKey', 'POST /session/clear'],
+      paid: ['POST /connect', 'POST /renew', 'POST /proxy/connect', 'POST /proxy/renew'],
+      free: [
+        'GET /health',
+        'GET /info',
+        'GET /pricing',
+        'GET /balance/:account',
+        'GET /session/:wireguardPublicKey',
+        'POST /session/clear',
+        'GET /proxy/session/:sessionId',
+        'POST /proxy/disconnect',
+      ],
     },
+    proxy: { scheme: 'http', host: proxyPublicHost, port: proxyPort },
     pricing: {
       pricePerMinuteCSPR: pricing.pricePerMinuteCSPR,
       defaultSessionMinutes: pricing.defaultSessionMinutes,
@@ -271,6 +322,15 @@ const server = serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => {
   console.log(`  curl "http://localhost:${port}/pricing?durationMinutes=5"`);
   console.log(`  curl -X POST http://localhost:${port}/connect  → 402 Payment Required\n`);
 });
+
+proxyGateway
+  .listen(proxyPort, proxyBind)
+  .then(() => console.log(`✅ Xelt proxy gateway listening on ${proxyBind}:${proxyPort}`))
+  .catch((err: NodeJS.ErrnoException) => {
+    console.error(`\n❌ Proxy gateway failed to listen on ${proxyBind}:${proxyPort}: ${err.message}`);
+    if (err.code === 'EADDRINUSE') console.error(`   Free it:  lsof -ti :${proxyPort} | xargs kill`);
+    process.exit(1);
+  });
 
 server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') {
@@ -294,6 +354,7 @@ function shutdown(signal: string) {
   // drain on their own — force them closed or server.close() hangs and the
   // process lingers holding the port (wedging the next restart).
   (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
+  void proxyGateway.close();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }

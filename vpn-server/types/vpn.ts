@@ -57,6 +57,8 @@ export interface PricingQuoteResponse {
 
 export interface ParsedRequestBody {
   wireguardPublicKey?: string;
+  /** Proxy-gateway (Chrome extension) session id — client-generated, 16–64 [A-Za-z0-9_-]. */
+  sessionId?: string;
   durationMinutes?: number;
   payerPublicKey?: string;
 }

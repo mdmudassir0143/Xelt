@@ -6,7 +6,8 @@
   "scripts": {
     "start": "tsx index.ts",
     "dev": "tsx watch index.ts",
-    "dev:fresh": "node scripts/free-port.mjs && tsx watch index.ts"
+    "dev:fresh": "node scripts/free-port.mjs && tsx watch index.ts",
+    "test": "tsx --test tests/*.test.ts"
   },
   "license": "MIT",
   "dependencies": {
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@types/node": "^25.8.0",
+    "@x402/fetch": "2.17.0",
     "tsx": "^4.22.0",
     "typescript": "^6.0.3"
   }
