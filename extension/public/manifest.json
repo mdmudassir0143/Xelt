@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Xelt — Pay-per-minute VPN (Casper Testnet)",
+  "short_name": "Xelt",
+  "version": "0.1.0",
+  "description": "Buy VPN time by the minute. Pay with x402 on Casper testnet; your browser traffic goes through Xelt for exactly that long.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Xelt VPN",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "permissions": [
+    "proxy",
+    "storage",
+    "alarms",
+    "notifications",
+    "webRequest",
+    "webRequestAuthProvider"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "minimum_chrome_version": "116"
+}

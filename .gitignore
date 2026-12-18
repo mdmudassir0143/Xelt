@@ -14,3 +14,8 @@ client/src-tauri/target/
 
 # superpowers brainstorm mockups (visual companion)
 .superpowers/
+
+# Chrome extension
+extension/node_modules/
+extension/dist/
+extension/test-artifacts/

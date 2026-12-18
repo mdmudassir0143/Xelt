@@ -1,0 +1,38 @@
+{
+  "name": "xelt-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "icons": "node scripts/gen-icons.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build && vite build --config vite.sw.config.ts",
+    "dev": "vite build --mode development && vite build --config vite.sw.config.ts --watch --mode development",
+    "test:smoke": "node scripts/e2e-smoke.mjs"
+  },
+  "dependencies": {
+    "@casper-ecosystem/casper-eip-712": "^1.2.1",
+    "@fontsource/bebas-neue": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "@make-software/casper-x402": "^1.0.0",
+    "@x402/core": "2.17.0",
+    "@x402/fetch": "2.17.0",
+    "buffer": "^6.0.3",
+    "casper-js-sdk": "5.0.12",
+    "process": "^0.11.10",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "util": "^0.12.5"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.1",
+    "playwright": "^1.49.0",
+    "sharp": "^0.33.5",
+    "typescript": "^5.5.3",
+    "vite": "^5.4.0"
+  }
+}
